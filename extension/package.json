@@ -1,0 +1,39 @@
+{
+  "name": "@fitz/memos-v-evolver",
+  "version": "1.0.0",
+  "description": "MemOS ↔ Evolver Bridge for OpenClaw",
+  "type": "module",
+  "main": "src/index.ts",
+  "openclaw": {
+    "id": "memos-v-evolver",
+    "extensions": [
+      "./src/index.ts"
+    ],
+    "skills": [
+      "skill/memos-v-evolve"
+    ]
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "postinstall": "pip install -e py/"
+  },
+  "keywords": [
+    "openclaw",
+    "plugin",
+    "bridge",
+    "memos",
+    "evolver",
+    "ai-evolution"
+  ],
+  "author": "Fitz <fitz@shield.dev>",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}

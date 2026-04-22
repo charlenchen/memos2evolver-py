@@ -1,0 +1,34 @@
+# MemOS ↔ Evolver Bridge Configuration
+
+bridge:
+  name: memos-v-evolver
+  version: 1.0.0
+
+memos2evolver:
+  base_dir: ~/.openclaw/extensions/memos2evolver
+  signals_inbound: ~/.openclaw/extensions/memos2evolver/signals/inbound
+  signals_outbound: ~/.openclaw/extensions/memos2evolver/signals/outbound
+  state_dir: ~/.openclaw/extensions/memos2evolver/state
+
+evolver:
+  memory_dir: ~/.openclaw/extensions/evolver/memory
+  evolution_dir: ~/.openclaw/extensions/evolver/memory/evolution
+  inbox_dir: ~/.openclaw/extensions/evolver/memory
+
+memos:
+  memory_dir: ~/.openclaw/memos-local
+  tasks_dir: ~/.openclaw/memos-local
+
+# 防重复机制配置
+deduplication:
+  # B: 时间窗口（小时）- 限定搜索范围
+  time_window_hours: 6
+  # A: Results Hash 去重检查
+  enable_a_dedup: true
+  # C: 内容指纹检查
+  enable_c_fingerprint: false
+
+# 同步配置
+sync:
+  interval_seconds: 3600
+  batch_size: 10

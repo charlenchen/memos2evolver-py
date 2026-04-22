@@ -1,0 +1,58 @@
+{
+  "id": "memos-v-evolver",
+  "name": "MemOS ↔ Evolver Bridge",
+  "description": "MemOS Local 与 EvoMap Evolver 双向桥接，实现记忆驱动的 AI 自我进化。提供 B时间窗口+A Results Hash+C 内容指纹 三层防重复机制。",
+  "kind": "bridge",
+  "version": "1.0.0",
+  "skills": [
+    "skill/memos-v-evolve"
+  ],
+  "homepage": "https://github.com/charlenchen/memos2evolver-py",
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "timeWindowHours": {
+        "type": "number",
+        "default": 6,
+        "description": "B机制：时间窗口大小（小时），用于限定 MemOS 搜索范围"
+      },
+      "enableADedup": {
+        "type": "boolean",
+        "default": true,
+        "description": "A机制：启用 Results Hash 去重检查"
+      },
+      "enableCFingerprint": {
+        "type": "boolean",
+        "default": false,
+        "description": "C机制：启用内容指纹检查（夜间低峰期推荐开启）"
+      },
+      "evolverPath": {
+        "type": "string",
+        "default": "~/.openclaw/extensions/evolver",
+        "description": "Evolver 安装路径"
+      },
+      "syncIntervalSeconds": {
+        "type": "number",
+        "default": 3600,
+        "description": "自动同步间隔（秒），默认 1 小时"
+      }
+    }
+  },
+  "requirements": {
+    "node": ">=22.0.0",
+    "python": ">=3.12",
+    "openclaw": ">=2026.2.0"
+  },
+  "setup": {
+    "postInstall": "pip install -e py/",
+    "notes": [
+      "Bridge 管理 MemOS → Evolver 信号写入",
+      "Evolver 循环需单独启动: node evolver/index.js --loop",
+      "查看同步状态: memos2evolver status",
+      "配置示例: openclaw.json 中添加 plugins.slots.bridge = \"memos-v-evolver\""
+    ]
+  },
+  "extensions": [
+    "./src/index.ts"
+  ]
+}
