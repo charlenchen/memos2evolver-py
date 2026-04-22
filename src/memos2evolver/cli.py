@@ -39,7 +39,12 @@ def create_parser() -> argparse.ArgumentParser:
     write_parser.add_argument(
         "--simulate",
         action="store_true",
-        help="Force simulate MemOS search",
+        help="Force simulate MemOS search (default if --real not specified)",
+    )
+    write_parser.add_argument(
+        "--real",
+        action="store_true",
+        help="Use real MemOS search API (requires MemOS database)",
     )
     write_parser.add_argument(
         "--no-copy",
@@ -102,20 +107,28 @@ def cmd_write_signal(bridge: MemOS2EvolverBridge, args: argparse.Namespace) -> i
     signals = derive_signals(keywords)
     print(f"[CLI] Derived signals: {', '.join(signals) or '(none)'}")
     
-    # Simulate search if requested or if no explicit query
-    if args.simulate or args.text:
+    # Use real MemOS search or simulation
+    if args.real:
+        print(f"[CLI] Using real MemOS search...")
+        filepath = bridge.write_signal_from_memos(text, max_results=10, role="assistant")
+        print(f"[CLI] Signal written to: {filepath}")
+    elif args.simulate or args.text:
         hits, _ = simulate_memos_search(text)
         print(f"[CLI] Simulated {len(hits)} MemOS hit(s)")
+        if args.no_copy:
+            filepath = bridge.write_signal(text, hits, keywords)
+            print(f"[CLI] Signal written to: {filepath}")
+        else:
+            filepath = bridge.write_signal_for_evolver(text, hits, keywords)
+            print(f"[CLI] Signal written to: {filepath}")
     else:
         hits = None
-    
-    # Write signal
-    if args.no_copy:
-        filepath = bridge.write_signal(text, hits, keywords)
-        print(f"[CLI] Signal written to: {filepath}")
-    else:
-        filepath = bridge.write_signal_for_evolver(text, hits, keywords)
-        print(f"[CLI] Signal written to: {filepath}")
+        if args.no_copy:
+            filepath = bridge.write_signal(text, hits, keywords)
+            print(f"[CLI] Signal written to: {filepath}")
+        else:
+            filepath = bridge.write_signal_for_evolver(text, hits, keywords)
+            print(f"[CLI] Signal written to: {filepath}")
     
     return 0
 
@@ -124,7 +137,9 @@ def cmd_read_capsules(bridge: MemOS2EvolverBridge, args: argparse.Namespace) -> 
     """Handle read-capsules command"""
     print("[CLI] Reading new EvolutionEvents from Evolver...")
     
-    events = bridge.read_evolver_events(since_ts=args.since)
+    # Use read_evolver_capsules() for proper incremental filtering
+    # (reads last_sync timestamp and only returns new events)
+    events = bridge.read_evolver_capsules()
     
     if not events:
         print("[CLI] No new events found.")
@@ -136,8 +151,8 @@ def cmd_read_capsules(bridge: MemOS2EvolverBridge, args: argparse.Namespace) -> 
         print(f"Event: {event.id}")
         print(f"  Kind: {event.kind.value}")
         print(f"  Timestamp: {event.ts}")
-        print(f"  Signals: {', '.join(event.signal.signals) if event.signal else '(none)'}")
-        print(f"  Mutation: {event.mutation.category.value if event.mutation else '(none)'}")
+        print(f"  Signals: {', '.join(event.get_signals()) if event.get_signals() else '(none)'}")
+        print(f"  Mutation: {event.get_mutation_category() or '(none)'}")
         print(f"  Outcome: {event.outcome.status.value if event.outcome else '(none)'}")
         print(f"  Score: {event.outcome.score if event.outcome else 'N/A'}")
         print()

@@ -16,6 +16,7 @@ from typing import Any, Callable, Optional
 import yaml
 
 from .capsule import EvolutionEvent, MemOSTaskTemplate, event_to_task
+from .memos_client import MemOSClient, create_memos_client
 from .schema import (
     DEFAULT_TRIGGERS,
     MemOSSignal,
@@ -127,7 +128,7 @@ class MemOS2EvolverBridge:
         keywords: Optional[list[str]] = None,
     ) -> str:
         """
-        Write a signal file for Evolver to consume
+        Write a signal file for Evolver to consume (simulated search)
         
         Args:
             query: The search query or text that triggered this signal
@@ -162,6 +163,58 @@ class MemOS2EvolverBridge:
         
         with open(filepath, "a") as f:
             f.write(signal.to_jsonl())
+        
+        return str(filepath)
+    
+    def write_signal_from_memos(
+        self,
+        query: str,
+        max_results: int = 10,
+        role: Optional[str] = "assistant",
+    ) -> str:
+        """
+        Write a signal file using real MemOS search API
+        
+        Args:
+            query: The search query
+            max_results: Maximum MemOS search results
+            role: Role filter (user/assistant/system)
+        
+        Returns:
+            Path to the written signal file
+        """
+        try:
+            # Use real MemOS search
+            memos_client = create_memos_client()
+            hits, computed_signals = memos_client.search(
+                query=query,
+                max_results=max_results,
+                role=role,
+            )
+            
+            print(f"[Bridge] MemOS search returned {len(hits)} hits")
+            
+        except Exception as e:
+            print(f"[Bridge] MemOS search failed: {e}, falling back to simulation")
+            hits, computed_signals = simulate_memos_search(query)
+        
+        # Create signal
+        signal = MemOSSignal.create(
+            text=query,
+            hits=hits,
+            signals=computed_signals,
+        )
+        
+        # Write to JSONL file (daily rotation)
+        date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        filepath = Path(self.config["memos2evolver"]["signals_inbound"]) / f"{date_str}.jsonl"
+        filepath.parent.mkdir(parents=True, exist_ok=True)
+        
+        with open(filepath, "a") as f:
+            f.write(signal.to_jsonl())
+        
+        # Also copy to Evolver inbox
+        self.copy_to_evolver_inbox(signal)
         
         return str(filepath)
     
@@ -330,25 +383,59 @@ class MemOS2EvolverBridge:
             Sync result with counts
         """
         events = self.read_evolver_capsules()
-        tasks = self.to_mem_os_tasks(events)
+        task_templates = self.to_mem_os_tasks(events)
+        
+        # Create actual MemOS tasks
+        memos_client = create_memos_client()
+        created_tasks = self.create_mem_os_tasks(memos_client, task_templates)
         
         result = {
             "events_read": len(events),
-            "tasks_created": len(tasks),
+            "tasks_created": len(created_tasks),
+            "tasks": created_tasks,
             "last_sync": self.get_last_sync_timestamp(),
         }
         
-        if tasks:
-            # Write tasks to output directory
-            outbound_dir = Path(self.config["memos2evolver"]["signals_outbound"])
-            outbound_dir.mkdir(parents=True, exist_ok=True)
-            
-            for task in tasks:
-                task_file = outbound_dir / f"{task.task_id}.md"
-                with open(task_file, "w") as f:
-                    f.write(task.to_markdown())
-        
         return result
+    
+    def create_mem_os_tasks(
+        self,
+        memos_client: MemOSClient,
+        task_templates: list[MemOSTaskTemplate],
+    ) -> list[str]:
+        """
+        Create MemOS tasks from templates
+        
+        Args:
+            memos_client: MemOS client instance
+            task_templates: List of task templates
+        
+        Returns:
+            List of created task IDs
+        """
+        created_ids = []
+        
+        for template in task_templates:
+            task_id = memos_client.create_task(
+                title=template.summary,
+                summary=template.description,
+                status="active",
+                owner="agent:evolver-bridge",
+                topic=",".join(template.tags[:3]) if template.tags else None,
+            )
+            
+            if task_id:
+                created_ids.append(task_id)
+                
+                # Also write markdown to outbound for debugging
+                outbound_dir = Path(self.config["memos2evolver"]["signals_outbound"])
+                outbound_dir.mkdir(parents=True, exist_ok=True)
+                
+                task_file = outbound_dir / f"{task_id}.md"
+                with open(task_file, "w") as f:
+                    f.write(template.to_markdown())
+        
+        return created_ids
     
     def get_status(self) -> dict[str, Any]:
         """Get bridge status"""

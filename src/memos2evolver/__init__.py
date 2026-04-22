@@ -12,7 +12,6 @@ from .capsule import (
     Confidence,
     EvolutionEvent,
     EvolutionKind,
-    EvolutionSignal,
     MemOSTaskTemplate,
     Mutation,
     MutationCategory,
@@ -20,6 +19,7 @@ from .capsule import (
     OutcomeStatus,
     event_to_task,
 )
+from .memos_client import MemOSClient, create_memos_client
 from .schema import (
     MemOSSignal,
     MemOSSignalHit,
@@ -35,6 +35,9 @@ __all__ = [
     # Bridge
     "BridgeConfig",
     "MemOS2EvolverBridge",
+    # MemOS Client
+    "MemOSClient",
+    "create_memos_client",
     # Schema
     "MemOSSignal",
     "MemOSSignalHit",
@@ -47,7 +50,6 @@ __all__ = [
     # Capsule
     "EvolutionEvent",
     "EvolutionKind",
-    "EvolutionSignal",
     "Mutation",
     "MutationCategory",
     "Outcome",
