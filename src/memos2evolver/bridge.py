@@ -87,6 +87,138 @@ class BridgeConfig:
         return result
 
 
+class DeduplicationFilter:
+    """
+    防重复过滤器
+
+    机制说明：
+    - B: 时间窗口 - 限定搜索范围（不是去重，是性能优化）
+    - A: Results Hash - 检测同一Query在新窗口中的结果是否改变
+    - C: 内容指纹 - 深度检测内容相似度（夜间低峰期可启用）
+    """
+
+    def __init__(self, state_dir: str, time_window_hours: int = 6):
+        self.state_dir = Path(state_dir)
+        self.time_window_hours = time_window_hours
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+
+    def should_write_signal(
+        self,
+        query: str,
+        current_hits: list[dict[str, Any]],
+        enable_content_fingerprint: bool = False,
+    ) -> tuple[bool, str]:
+        """
+        判断是否应该写入信号
+
+        Returns:
+            (should_write, reason) - 是否写入及原因
+        """
+        query_key = self._normalize_query(query)
+        current_hash = self._compute_results_hash(current_hits)
+
+        # A: Results Hash 检查
+        previous_hash = self._get_previous_results_hash(query_key)
+        if previous_hash is not None:
+            if current_hash == previous_hash:
+                return False, "A: Results hash unchanged, no evolution detected"
+            # Hash changed = has evolution
+
+        # C: 内容指纹检查（可选，夜间启用）
+        if enable_content_fingerprint:
+            previous_fingerprint = self._get_previous_fingerprint(query_key)
+            if previous_fingerprint is not None:
+                similarity = self._jaccard_similarity(
+                    self._extract_fingerprint(current_hits),
+                    previous_fingerprint,
+                )
+                if similarity > 0.8:
+                    return False, f"C: Content similarity {similarity:.2f} > 0.8, duplicate"
+
+        # 记录本次结果用于下次比较
+        self._save_results_hash(query_key, current_hash)
+        self._save_fingerprint(query_key, self._extract_fingerprint(current_hits))
+
+        return True, "Signal will be written"
+
+    def _normalize_query(self, query: str) -> str:
+        """标准化query作为存储key"""
+        return query.lower().strip()
+
+    def _compute_results_hash(self, hits: list[dict[str, Any]]) -> str:
+        """计算结果hash"""
+        import hashlib
+
+        # 使用 hit ids 和 relevance scores 生成hash
+        content = ";".join(
+            f"{h.get('id', '')}:{h.get('relevance_score', 0):.2f}"
+            for h in sorted(hits, key=lambda x: x.get("id", ""))
+        )
+        return hashlib.md5(content.encode()).hexdigest()[:16]
+
+    def _extract_fingerprint(self, hits: list[dict[str, Any]]) -> set[str]:
+        """提取内容指纹"""
+        fingerprint: set[str] = set()
+        for hit in hits:
+            # 使用原始片段的前100字符作为指纹
+            excerpt = hit.get("original_excerpt", "")[:100]
+            if excerpt:
+                fingerprint.add(excerpt)
+        return fingerprint
+
+    def _jaccard_similarity(self, set1: set[str], set2: set[str]) -> float:
+        """计算Jaccard相似度"""
+        if not set1 or not set2:
+            return 0.0
+        intersection = len(set1 & set2)
+        union = len(set1 | set2)
+        return intersection / union if union > 0 else 0.0
+
+    def _get_state_file(self, query_key: str, suffix: str) -> Path:
+        """获取状态文件路径"""
+        safe_key = query_key.replace(" ", "_")[:50]
+        return self.state_dir / f"dedup_{safe_key}_{suffix}.json"
+
+    def _get_previous_results_hash(self, query_key: str) -> Optional[str]:
+        """获取上次的results hash"""
+        path = self._get_state_file(query_key, "hash")
+        if path.exists():
+            try:
+                with open(path) as f:
+                    data = json.load(f)
+                    return data.get("hash")
+            except (json.JSONDecodeError, IOError):
+                pass
+        return None
+
+    def _save_results_hash(self, query_key: str, hash_value: str) -> None:
+        """保存本次results hash"""
+        path = self._get_state_file(query_key, "hash")
+        with open(path, "w") as f:
+            json.dump({"hash": hash_value, "updated_at": datetime.now().isoformat()}, f)
+
+    def _get_previous_fingerprint(self, query_key: str) -> Optional[set[str]]:
+        """获取上次的指纹"""
+        path = self._get_state_file(query_key, "fp")
+        if path.exists():
+            try:
+                with open(path) as f:
+                    data = json.load(f)
+                    return set(data.get("fingerprint", []))
+            except (json.JSONDecodeError, IOError):
+                pass
+        return None
+
+    def _save_fingerprint(self, query_key: str, fingerprint: set[str]) -> None:
+        """保存本次指纹"""
+        path = self._get_state_file(query_key, "fp")
+        with open(path, "w") as f:
+            json.dump({
+                "fingerprint": list(fingerprint),
+                "updated_at": datetime.now().isoformat(),
+            }, f)
+
+
 class MemOS2EvolverBridge:
     """
     Bridge between MemOS Local and EvoMap Evolver
@@ -171,51 +303,76 @@ class MemOS2EvolverBridge:
         query: str,
         max_results: int = 10,
         role: Optional[str] = "assistant",
+        time_window_hours: Optional[int] = 6,
+        enable_content_fingerprint: bool = False,
     ) -> str:
         """
         Write a signal file using real MemOS search API
-        
+
         Args:
             query: The search query
             max_results: Maximum MemOS search results
             role: Role filter (user/assistant/system)
-        
+            time_window_hours: Time window to limit search scope (B机制). 
+                              None to search all history.
+            enable_content_fingerprint: Enable C mechanism (content fingerprint)
+
         Returns:
-            Path to the written signal file
+            Path to the written signal file, or empty string if skipped
         """
+        # A/C: 防重复检查
+        dedup = DeduplicationFilter(
+            state_dir=self.config["memos2evolver"]["state_dir"],
+            time_window_hours=time_window_hours or 6,
+        )
+
         try:
-            # Use real MemOS search
+            # Use real MemOS search (with B: 时间窗口限定搜索范围)
             memos_client = create_memos_client()
             hits, computed_signals = memos_client.search(
                 query=query,
                 max_results=max_results,
                 role=role,
+                time_window_hours=time_window_hours,
             )
-            
-            print(f"[Bridge] MemOS search returned {len(hits)} hits")
-            
+
+            print(f"[Bridge] MemOS search returned {len(hits)} hits (window={time_window_hours}h)")
+
         except Exception as e:
             print(f"[Bridge] MemOS search failed: {e}, falling back to simulation")
             hits, computed_signals = simulate_memos_search(query)
-        
+
+        # A/C: 去重检查
+        should_write, reason = dedup.should_write_signal(
+            query=query,
+            current_hits=hits,
+            enable_content_fingerprint=enable_content_fingerprint,
+        )
+
+        print(f"[Bridge] Deduplication check: {reason}")
+
+        if not should_write:
+            print(f"[Bridge] Signal skipped (duplicate)")
+            return ""
+
         # Create signal
         signal = MemOSSignal.create(
             text=query,
             hits=hits,
             signals=computed_signals,
         )
-        
+
         # Write to JSONL file (daily rotation)
         date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         filepath = Path(self.config["memos2evolver"]["signals_inbound"]) / f"{date_str}.jsonl"
         filepath.parent.mkdir(parents=True, exist_ok=True)
-        
+
         with open(filepath, "a") as f:
             f.write(signal.to_jsonl())
-        
+
         # Also copy to Evolver inbox
         self.copy_to_evolver_inbox(signal)
-        
+
         return str(filepath)
     
     def copy_to_evolver_inbox(self, signal: MemOSSignal) -> str:

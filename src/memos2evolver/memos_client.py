@@ -57,6 +57,7 @@ class MemOSClient:
         max_results: int = 10,
         min_score: float = 0.0,
         role: Optional[str] = None,
+        time_window_hours: Optional[int] = None,
     ) -> tuple[list[dict[str, Any]], list[str]]:
         """
         Search MemOS memory using FTS5 keyword matching
@@ -66,13 +67,15 @@ class MemOSClient:
             max_results: Maximum number of results to return
             min_score: Minimum relevance score (0.0-1.0)
             role: Optional role filter (user/assistant/system/tool)
+            time_window_hours: Optional time window to limit search scope (B mechanism)
+                              If provided, only searches data within the last N hours.
 
         Returns:
             Tuple of (hits, derived_signals)
 
         Note:
             This uses SQLite FTS5 for keyword search only.
-            For vector semantic search, use the Node.js API.
+            For full vector semantic search, use the Node.js API.
         """
         if not self._ensure_db():
             print(f"[MemOS] Warning: Database not found at {self.db_path}")
@@ -84,12 +87,11 @@ class MemOSClient:
             cursor = conn.cursor()
 
             # FTS5 search query
-            # MemOS uses FTS5 with the memory_chunks table
             fts_query = self._build_fts_query(query)
 
-            # Search using FTS5, then join to get full chunk data
-            sql = """
-                SELECT
+            # Build SQL with optional time window filter (B: 限定搜索范围)
+            sql_parts = [
+                """SELECT
                     c.id as chunk_id,
                     c.content as original_excerpt,
                     c.role,
@@ -100,12 +102,27 @@ class MemOSClient:
                     c.created_at
                 FROM chunks_fts f
                 JOIN chunks c ON c.rowid = f.rowid
-                WHERE chunks_fts MATCH ?
-                    AND c.role = ?
-                LIMIT ?
-            """
+                WHERE chunks_fts MATCH ?""",
+            ]
+            sql_params: list[Any] = [fts_query]
 
-            cursor.execute(sql, (fts_query, role or 'assistant', max_results))
+            # B: 时间窗口 - 限定搜索范围，不是去重
+            if time_window_hours is not None and time_window_hours > 0:
+                # MemOS stores created_at as milliseconds timestamp
+                import time as time_module
+                cutoff_ms = int(time_module.time() * 1000) - (time_window_hours * 60 * 60 * 1000)
+                sql_parts.append("AND c.created_at > ?")
+                sql_params.append(cutoff_ms)
+
+            if role:
+                sql_parts.append("AND c.role = ?")
+                sql_params.append(role)
+
+            sql_parts.append("LIMIT ?")
+            sql_params.append(max_results)
+
+            sql = " ".join(sql_parts)
+            cursor.execute(sql, sql_params)
             rows = cursor.fetchall()
 
             hits = []

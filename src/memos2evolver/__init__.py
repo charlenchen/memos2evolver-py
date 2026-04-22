@@ -7,7 +7,7 @@ A file-based bridge enabling bidirectional communication between
 MemOS Local (memory system) and EvoMap Evolver (AI evolution engine).
 """
 
-from .bridge import BridgeConfig, MemOS2EvolverBridge
+from .bridge import BridgeConfig, DeduplicationFilter, MemOS2EvolverBridge
 from .capsule import (
     Confidence,
     EvolutionEvent,

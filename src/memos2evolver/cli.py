@@ -51,6 +51,22 @@ def create_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Skip copying to Evolver inbox",
     )
+    write_parser.add_argument(
+        "--time-window", "-w",
+        type=int,
+        default=6,
+        help="Time window in hours to limit search scope (B机制, default: 6)",
+    )
+    write_parser.add_argument(
+        "--no-dedup",
+        action="store_true",
+        help="Disable deduplication (A/C mechanisms)",
+    )
+    write_parser.add_argument(
+        "--enable-fingerprint", "-f",
+        action="store_true",
+        help="Enable content fingerprint check (C mechanism, for nighttime)",
+    )
     
     # read-capsules command
     read_parser = subparsers.add_parser(
@@ -110,8 +126,27 @@ def cmd_write_signal(bridge: MemOS2EvolverBridge, args: argparse.Namespace) -> i
     # Use real MemOS search or simulation
     if args.real:
         print(f"[CLI] Using real MemOS search...")
-        filepath = bridge.write_signal_from_memos(text, max_results=10, role="assistant")
-        print(f"[CLI] Signal written to: {filepath}")
+        print(f"[CLI] Time window: {args.time_window}h (B: search scope)")
+
+        # A/C: Show dedup settings
+        if args.no_dedup:
+            print(f"[CLI] Deduplication: DISABLED")
+        else:
+            print(f"[CLI] Deduplication: enabled (A: Results Hash, C: {'enabled' if args.enable_fingerprint else 'disabled'})")
+
+        # Build kwargs for write_signal_from_memos
+        kwargs = {
+            "max_results": 10,
+            "role": "assistant",
+            "time_window_hours": args.time_window if not args.no_dedup else None,
+            "enable_content_fingerprint": args.enable_fingerprint if not args.no_dedup else False,
+        }
+
+        filepath = bridge.write_signal_from_memos(text, **kwargs)
+        if filepath:
+            print(f"[CLI] Signal written to: {filepath}")
+        else:
+            print(f"[CLI] Signal SKIPPED (duplicate detected)")
     elif args.simulate or args.text:
         hits, _ = simulate_memos_search(text)
         print(f"[CLI] Simulated {len(hits)} MemOS hit(s)")
