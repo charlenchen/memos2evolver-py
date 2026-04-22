@@ -55,17 +55,17 @@ def create_parser() -> argparse.ArgumentParser:
         "--time-window", "-w",
         type=int,
         default=6,
-        help="Time window in hours to limit search scope (B机制, default: 6)",
+        help="Time window in hours to limit search scope (B mechanism, default: 6)",
     )
     write_parser.add_argument(
         "--no-dedup",
         action="store_true",
-        help="Disable deduplication (A/C mechanisms)",
+        help="Disable A: Results Hash deduplication check",
     )
     write_parser.add_argument(
         "--enable-fingerprint", "-f",
         action="store_true",
-        help="Enable content fingerprint check (C mechanism, for nighttime)",
+        help="Enable C: content fingerprint check (Jaccard similarity)",
     )
     
     # read-capsules command
@@ -128,18 +128,22 @@ def cmd_write_signal(bridge: MemOS2EvolverBridge, args: argparse.Namespace) -> i
         print(f"[CLI] Using real MemOS search...")
         print(f"[CLI] Time window: {args.time_window}h (B: search scope)")
 
-        # A/C: Show dedup settings
-        if args.no_dedup:
-            print(f"[CLI] Deduplication: DISABLED")
-        else:
-            print(f"[CLI] Deduplication: enabled (A: Results Hash, C: {'enabled' if args.enable_fingerprint else 'disabled'})")
-
         # Build kwargs for write_signal_from_memos
+        # A: Results Hash - disabled by --no-dedup
+        # B: Time window - always enabled (for search scope)
+        # C: Content fingerprint - enabled by --enable-fingerprint
+        enable_a_dedup = not args.no_dedup
+        enable_c_fingerprint = args.enable_fingerprint
+
+        print(f"[CLI] Deduplication A (Results Hash): {'enabled' if enable_a_dedup else 'DISABLED'}")
+        print(f"[CLI] Deduplication C (Fingerprint): {'enabled' if enable_c_fingerprint else 'disabled'}")
+
         kwargs = {
             "max_results": 10,
             "role": "assistant",
-            "time_window_hours": args.time_window if not args.no_dedup else None,
-            "enable_content_fingerprint": args.enable_fingerprint if not args.no_dedup else False,
+            "time_window_hours": args.time_window,  # B always enabled
+            "enable_a_dedup": enable_a_dedup,
+            "enable_content_fingerprint": enable_c_fingerprint,
         }
 
         filepath = bridge.write_signal_from_memos(text, **kwargs)

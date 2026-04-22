@@ -106,10 +106,17 @@ class DeduplicationFilter:
         self,
         query: str,
         current_hits: list[dict[str, Any]],
+        enable_a_dedup: bool = True,
         enable_content_fingerprint: bool = False,
     ) -> tuple[bool, str]:
         """
         判断是否应该写入信号
+
+        Args:
+            query: 查询文本
+            current_hits: 当前搜索结果
+            enable_a_dedup: 启用A: Results Hash去重检查 (default True)
+            enable_content_fingerprint: 启用C: 内容指纹检查 (default False)
 
         Returns:
             (should_write, reason) - 是否写入及原因
@@ -117,14 +124,15 @@ class DeduplicationFilter:
         query_key = self._normalize_query(query)
         current_hash = self._compute_results_hash(current_hits)
 
-        # A: Results Hash 检查
-        previous_hash = self._get_previous_results_hash(query_key)
-        if previous_hash is not None:
-            if current_hash == previous_hash:
-                return False, "A: Results hash unchanged, no evolution detected"
-            # Hash changed = has evolution
+        # A: Results Hash 检查 (可选)
+        if enable_a_dedup:
+            previous_hash = self._get_previous_results_hash(query_key)
+            if previous_hash is not None:
+                if current_hash == previous_hash:
+                    return False, "A: Results hash unchanged, no evolution detected"
+                # Hash changed = has evolution
 
-        # C: 内容指纹检查（可选，夜间启用）
+        # C: 内容指纹检查 (可选)
         if enable_content_fingerprint:
             previous_fingerprint = self._get_previous_fingerprint(query_key)
             if previous_fingerprint is not None:
@@ -304,6 +312,7 @@ class MemOS2EvolverBridge:
         max_results: int = 10,
         role: Optional[str] = "assistant",
         time_window_hours: Optional[int] = 6,
+        enable_a_dedup: bool = True,
         enable_content_fingerprint: bool = False,
     ) -> str:
         """
@@ -313,9 +322,10 @@ class MemOS2EvolverBridge:
             query: The search query
             max_results: Maximum MemOS search results
             role: Role filter (user/assistant/system)
-            time_window_hours: Time window to limit search scope (B机制). 
+            time_window_hours: Time window to limit search scope (B机制).
                               None to search all history.
-            enable_content_fingerprint: Enable C mechanism (content fingerprint)
+            enable_a_dedup: Enable A: Results Hash deduplication (default True)
+            enable_content_fingerprint: Enable C: content fingerprint (default False)
 
         Returns:
             Path to the written signal file, or empty string if skipped
@@ -346,6 +356,7 @@ class MemOS2EvolverBridge:
         should_write, reason = dedup.should_write_signal(
             query=query,
             current_hits=hits,
+            enable_a_dedup=enable_a_dedup,
             enable_content_fingerprint=enable_content_fingerprint,
         )
 
